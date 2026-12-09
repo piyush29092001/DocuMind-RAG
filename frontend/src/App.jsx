@@ -23,6 +23,13 @@ export default function App() {
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
+  // Sidebar: open/closed and width, remembered across visits
+  const isMobile = () => window.matchMedia("(max-width: 760px)").matches;
+  const [sideOpen, setSideOpen] = useState(() =>
+    isMobile() ? false : localStorage.getItem("sideOpen") !== "0"
+  );
+  const [sideWidth, setSideWidth] = useState(() => Number(localStorage.getItem("sideWidth")) || 300);
+  const [resizing, setResizing] = useState(false);
   const fileRef = useRef(null);
   const endRef = useRef(null);
   const boxRef = useRef(null);
@@ -97,11 +104,40 @@ export default function App() {
     uploadFiles(e.dataTransfer.files);
   }
 
+  useEffect(() => {
+    if (!isMobile()) localStorage.setItem("sideOpen", sideOpen ? "1" : "0");
+  }, [sideOpen]);
+  useEffect(() => localStorage.setItem("sideWidth", String(sideWidth)), [sideWidth]);
+
+  // Drag the sidebar edge to resize it (220px to 520px)
+  function startResize(e) {
+    e.preventDefault();
+    setResizing(true);
+    const move = (ev) => setSideWidth(Math.min(520, Math.max(220, ev.clientX)));
+    const stop = () => {
+      setResizing(false);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+  }
+
   const hasDocs = docs.length > 0;
 
   return (
-    <div className="app">
-      <aside className="sidebar">
+    <div
+      className={`app ${sideOpen ? "side-open" : "side-closed"} ${resizing ? "resizing" : ""}`}
+      style={{ "--side-w": `${sideWidth}px` }}
+    >
+      {/* Dark backdrop behind the sidebar on phones; tap to close */}
+      <div className="backdrop" onClick={() => setSideOpen(false)} />
+      <aside className="sidebar" aria-hidden={!sideOpen}>
+        <button className="icon-btn side-close" onClick={() => setSideOpen(false)} aria-label="Hide sidebar" title="Hide sidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M16 10l-2 2 2 2" />
+          </svg>
+        </button>
         <div className="brand">
           <div className="logo">D</div>
           <div>
@@ -123,7 +159,7 @@ export default function App() {
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M12 16V4M6 10l6-6 6 6" /><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
           </svg>
-          <strong>{uploading ? "Processing…" : "Upload documents"}</strong>
+          <strong>{uploading ? "Processing… big files can take a minute" : "Upload documents"}</strong>
           <small>PDF, Word, TXT or MD · up to 10 MB</small>
           <input
             ref={fileRef}
@@ -155,10 +191,28 @@ export default function App() {
 
         <p className="footnote">Answers come only from your documents. Files reset when the server restarts.</p>
       </aside>
+      <div
+        className="resizer"
+        onPointerDown={startResize}
+        onDoubleClick={() => setSideWidth(300)}
+        role="separator"
+        aria-orientation="vertical"
+        title="Drag to resize · double-click to reset"
+      />
 
       <main className="chat">
         <header className="chat-head">
-          <h2>Chat</h2>
+          <div className="head-left">
+            {!sideOpen && (
+              <button className="icon-btn" onClick={() => setSideOpen(true)} aria-label="Show sidebar" title="Show sidebar">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M13 10l2 2-2 2" />
+                </svg>
+              </button>
+            )}
+            <h2>Chat</h2>
+            {!sideOpen && hasDocs && <span className="doc-count">{docs.length} doc{docs.length === 1 ? "" : "s"}</span>}
+          </div>
           {messages.length > 0 && (
             <button className="ghost" onClick={() => setMessages([])}>Clear chat</button>
           )}

@@ -17,16 +17,49 @@ export function chunkText(text, size = 800, overlap = 100) {
   return chunks;
 }
 
+// Free tier allows ~100 embeddings per minute (each text counts as one).
+// Pace requests to stay under it, and wait-and-retry if Google still says 429.
+const PER_MINUTE = Number(process.env.EMBED_PER_MINUTE) || 90;
+const BATCH = 30;
+const sent = []; // timestamps, one per text embedded in the last minute
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitForRoom(n) {
+  for (;;) {
+    const now = Date.now();
+    while (sent.length && now - sent[0] > 60_000) sent.shift();
+    if (sent.length + n <= PER_MINUTE) return;
+    await sleep(60_000 - (now - sent[0]) + 250); // until the oldest one expires
+  }
+}
+
+// "Please retry in 48.4s" / retryDelay "48s" -> milliseconds
+function retryDelayMs(err) {
+  const m = String(err?.message || "").match(/retry in ([\d.]+)s|"retryDelay":"(\d+)s"/);
+  return m ? Math.ceil(Number(m[1] || m[2]) * 1000) + 500 : 30_000;
+}
+
+const isRateLimit = (err) => err?.status === 429 || /RESOURCE_EXHAUSTED|"code":429/.test(String(err?.message));
+
 // Turn texts into embeddings (lists of numbers that capture meaning)
 export async function embed(texts) {
   const out = [];
-  // Send 50 texts per request to stay within API limits
-  for (let i = 0; i < texts.length; i += 50) {
-    const res = await ai.models.embedContent({
-      model: "gemini-embedding-001",
-      contents: texts.slice(i, i + 50),
-    });
-    out.push(...res.embeddings.map((e) => e.values));
+  for (let i = 0; i < texts.length; i += BATCH) {
+    const batch = texts.slice(i, i + BATCH);
+    for (let attempt = 0; ; attempt++) {
+      await waitForRoom(batch.length);
+      batch.forEach(() => sent.push(Date.now()));
+      try {
+        const res = await ai.models.embedContent({ model: "gemini-embedding-001", contents: batch });
+        out.push(...res.embeddings.map((e) => e.values));
+        break;
+      } catch (err) {
+        if (!isRateLimit(err) || attempt >= 3) throw err;
+        const wait = retryDelayMs(err);
+        console.log(`Embedding rate limit hit, retrying in ${Math.round(wait / 1000)}s`);
+        await sleep(wait);
+      }
+    }
   }
   return out;
 }
@@ -47,7 +80,14 @@ const store = []; // each item: { text, source, embedding }
 
 // Chunk a document, embed the chunks, and save them with the file name
 export async function addDocument(text, source) {
-  const chunks = chunkText(text);
+  const MAX_CHUNKS = 400; // ~600k chars; bigger files would take many minutes on the free tier
+  // ~1500-char chunks keep the number of embeddings (and API calls) low
+  const chunks = chunkText(text, 1500, 200);
+  if (chunks.length > MAX_CHUNKS) {
+    const err = new Error(`File is too long (${chunks.length} chunks, max ${MAX_CHUNKS})`);
+    err.status = 400;
+    throw err;
+  }
   const embeddings = await embed(chunks);
   chunks.forEach((c, i) => {
     store.push({ text: c, source, embedding: embeddings[i] });

@@ -27,6 +27,9 @@ app.post("/ask", async (req, res) => {
   } catch (err) {
     console.error(err);
     // Send a short, key-free reason so problems (quota, retired model) are visible
+    if (/RESOURCE_EXHAUSTED|"code":429/.test(String(err.message))) {
+      return res.status(429).json({ error: "Gemini free-tier limit reached. Wait a minute and ask again." });
+    }
     const reason = String(err.message || "").replace(/key=[^&\s]+/gi, "key=***").slice(0, 300);
     res.status(500).json({ error: "Something went wrong", reason });
   }
@@ -45,7 +48,11 @@ app.post("/upload", upload.single("file"), async (req, res) => {
     res.json({ source: name, chunks });
   } catch (err) {
     console.error(err);
-    res.status(err.status || 500).json({ error: err.status ? err.message : "Upload failed" });
+    if (/RESOURCE_EXHAUSTED|"code":429/.test(String(err.message))) {
+      return res.status(429).json({ error: "Gemini free-tier limit reached. Wait a minute and try again." });
+    }
+    res.status(err.status && err.status < 500 ? err.status : 500)
+      .json({ error: err.status && err.status < 500 ? err.message : "Upload failed" });
   }
 });
 
