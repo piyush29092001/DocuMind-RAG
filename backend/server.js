@@ -25,8 +25,10 @@ app.post("/ask", async (req, res) => {
     if (!question) return res.status(400).json({ error: "question is required" });
     res.json(await answer(question));
   } catch (err) {
-    console.error(err); // log the real error on the server only
-    res.status(500).json({ error: "Something went wrong" });
+    console.error(err);
+    // Send a short, key-free reason so problems (quota, retired model) are visible
+    const reason = String(err.message || "").replace(/key=[^&\s]+/gi, "key=***").slice(0, 300);
+    res.status(500).json({ error: "Something went wrong", reason });
   }
 });
 
