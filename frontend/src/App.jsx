@@ -5,6 +5,10 @@ import "./App.css";
 // Set VITE_API_URL to point at a backend hosted elsewhere.
 const API = import.meta.env.VITE_API_URL || "";
 
+// File types the backend can read
+const TYPES = [".txt", ".md", ".pdf", ".docx"];
+const ext = (name) => name.slice(name.lastIndexOf(".")).toLowerCase();
+
 const SUGGESTIONS = [
   "Summarize the documents",
   "What is the refund policy?",
@@ -37,12 +41,11 @@ export default function App() {
   }, [input]);
 
   async function uploadFiles(fileList) {
-    const files = [...fileList].filter((f) => f.name.toLowerCase().endsWith(".txt"));
-    if (!files.length) {
-      setError("Only .txt files are supported.");
-      return;
-    }
-    setError("");
+    const all = [...fileList];
+    const files = all.filter((f) => TYPES.includes(ext(f.name)));
+    const skipped = all.length - files.length;
+    setError(skipped ? `Skipped ${skipped} file(s). Supported: PDF, Word (.docx), TXT, MD.` : "");
+    if (!files.length) return;
     setUploading(true);
     for (const file of files) {
       const form = new FormData();
@@ -51,7 +54,7 @@ export default function App() {
         const res = await fetch(`${API}/upload`, { method: "POST", body: form });
         const data = await res.json();
         if (!res.ok || data.error) throw new Error(data.error || "Upload failed");
-        setDocs((d) => [...d.filter((x) => x.name !== data.source), { name: data.source, chunks: data.chunks }]);
+        setDocs((d) => [...d.filter((x) => x.name !== data.source), { name: data.source, chunks: data.chunks, type: ext(data.source).slice(1).toUpperCase() }]);
       } catch (err) {
         setError(`${file.name}: ${err.message || "upload failed"}`);
       }
@@ -121,11 +124,11 @@ export default function App() {
             <path d="M12 16V4M6 10l6-6 6 6" /><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
           </svg>
           <strong>{uploading ? "Processing…" : "Upload documents"}</strong>
-          <small>Drop .txt files or click to browse</small>
+          <small>PDF, Word, TXT or MD · up to 10 MB</small>
           <input
             ref={fileRef}
             type="file"
-            accept=".txt"
+            accept={TYPES.join(",")}
             multiple
             hidden
             onChange={(e) => { uploadFiles(e.target.files); e.target.value = ""; }}
@@ -140,7 +143,7 @@ export default function App() {
           <ul>
             {docs.map((d) => (
               <li key={d.name}>
-                <span className="fileicon" aria-hidden="true">TXT</span>
+                <span className={`fileicon ${d.type.toLowerCase()}`} aria-hidden="true">{d.type}</span>
                 <div>
                   <strong title={d.name}>{d.name}</strong>
                   <small>{d.chunks} chunk{d.chunks === 1 ? "" : "s"}</small>
@@ -169,7 +172,7 @@ export default function App() {
               <p className="muted">
                 {hasDocs
                   ? "DocuMind finds the most relevant passages and answers from them, citing the source file."
-                  : "Add one or more .txt files on the left, then ask questions here."}
+                  : "Add PDFs, Word documents or text files on the left, then ask questions here."}
               </p>
               {hasDocs && (
                 <div className="chips">

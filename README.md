@@ -1,6 +1,6 @@
 # DocuMind: RAG Document Q&A Assistant
 
-Upload text documents and ask questions about them in a chat UI. Answers come only from your documents, with the source file shown. If the answer isn't in the documents, the app says "I don't know".
+Upload documents (PDF, Word, TXT, Markdown) and ask questions about them in a chat UI. Answers come only from your documents, with the source file shown. If the answer isn't in the documents, the app says "I don't know".
 
 ## How it works
 1. **Upload:** a document is split into overlapping chunks, and each chunk is converted to an embedding with the Gemini API.
@@ -8,7 +8,7 @@ Upload text documents and ask questions about them in a chat UI. Answers come on
 3. **Answer:** the chunks and the question go to Gemini with a prompt that restricts it to that context.
 
 ## Tech stack
-Node.js, Express, React (Vite), Gemini API (embeddings and answers), Multer, Jest
+Node.js, Express, React (Vite), Gemini API (embeddings and answers), Multer, unpdf, mammoth, Jest
 
 ## Run locally
 1. Get a free Gemini API key at https://aistudio.google.com/apikey
@@ -39,7 +39,7 @@ The Express server also serves the built React app, so it deploys as one web ser
 Or by hand: build command `npm run build`, start command `npm start`, env var `GEMINI_API_KEY`.
 
 ## API
-- `POST /upload`: upload a `.txt` file (form field `file`)
+- `POST /upload`: upload a `.pdf`, `.docx`, `.txt` or `.md` file up to 10 MB (form field `file`)
 - `POST /ask`: body `{ "question": "..." }`, returns `{ answer, sources }`
 
 ## Tests
@@ -49,4 +49,4 @@ npm test
 ```
 
 ## Limitations
-Documents are stored in memory and reset when the server restarts. Only `.txt` files are supported. A vector database and PDF support would be the next improvements.
+Documents are stored in memory and reset when the server restarts. Scanned (image-only) PDFs have no text layer and are not supported. A vector database would be the next improvement.

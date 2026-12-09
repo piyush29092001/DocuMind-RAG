@@ -5,11 +5,12 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { addDocument, answer } from "./rag.js";
+import { fileToText } from "./extract.js";
 
 // Multer keeps uploaded files in memory (nothing is saved to disk)
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 2 * 1024 * 1024 }, // 2 MB max per file
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB max per file
 });
 
 const app = express();
@@ -33,13 +34,23 @@ app.post("/ask", async (req, res) => {
 app.post("/upload", upload.single("file"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "file is required" });
-    const text = req.file.buffer.toString("utf-8"); // file bytes -> text
-    const chunks = await addDocument(text, req.file.originalname);
-    res.json({ source: req.file.originalname, chunks });
+    const name = req.file.originalname;
+    const text = (await fileToText(name, req.file.buffer)).trim(); // .txt/.md/.pdf/.docx -> text
+    if (!text) {
+      return res.status(400).json({ error: "No text found in this file (scanned PDFs are not supported)" });
+    }
+    const chunks = await addDocument(text, name);
+    res.json({ source: name, chunks });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: "Upload failed" });
+    res.status(err.status || 500).json({ error: err.status ? err.message : "Upload failed" });
   }
+});
+
+// Turn multer's "file too large" error into a clear message
+app.use((err, req, res, next) => {
+  if (err.code === "LIMIT_FILE_SIZE") return res.status(400).json({ error: "File is larger than 10 MB" });
+  next(err);
 });
 
 // Health check for the hosting platform
