@@ -67,6 +67,29 @@ export async function search(query, k = 3) {
     .slice(0, k);                      // keep the top k
 }
 
+// Answer models, tried in order. "gemini-flash-latest" is Google's alias for
+// its current Flash model, so the app keeps working when old models retire.
+// Set GEMINI_MODEL to put a specific model first.
+const MODELS = [
+  process.env.GEMINI_MODEL,
+  "gemini-flash-latest",
+  "gemini-2.5-flash",
+  "gemini-flash-lite-latest",
+].filter(Boolean);
+
+async function generate(prompt) {
+  let lastErr;
+  for (const model of MODELS) {
+    try {
+      return await ai.models.generateContent({ model, contents: prompt });
+    } catch (err) {
+      console.error(`Model ${model} failed:`, err.message);
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
 // Full RAG: retrieve chunks, then ask Gemini to answer from them
 export async function answer(question) {
   const hits = await search(question);
@@ -84,10 +107,7 @@ ${context}
 
 Question: ${question}`;
 
-  const res = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
-    contents: prompt,
-  });
+  const res = await generate(prompt);
 
   // Return the answer plus only the best-matching source file
   return { answer: res.text, sources: [hits[0]?.source].filter(Boolean) };
