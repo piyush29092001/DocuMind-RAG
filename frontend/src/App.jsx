@@ -1,0 +1,229 @@
+import { useEffect, useRef, useState } from "react";
+import "./App.css";
+
+// Same origin in production; Vite proxies to :3000 in dev.
+// Set VITE_API_URL to point at a backend hosted elsewhere.
+const API = import.meta.env.VITE_API_URL || "";
+
+const SUGGESTIONS = [
+  "Summarize the documents",
+  "What is the refund policy?",
+  "When is support available?",
+];
+
+export default function App() {
+  const [messages, setMessages] = useState([]); // chat history
+  const [docs, setDocs] = useState([]);         // uploaded files: { name, chunks }
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState("");
+  const fileRef = useRef(null);
+  const endRef = useRef(null);
+  const boxRef = useRef(null);
+
+  // Keep the newest message in view
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
+
+  // Grow the question box with its content
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 160) + "px";
+  }, [input]);
+
+  async function uploadFiles(fileList) {
+    const files = [...fileList].filter((f) => f.name.toLowerCase().endsWith(".txt"));
+    if (!files.length) {
+      setError("Only .txt files are supported.");
+      return;
+    }
+    setError("");
+    setUploading(true);
+    for (const file of files) {
+      const form = new FormData();
+      form.append("file", file); // must match upload.single("file")
+      try {
+        const res = await fetch(`${API}/upload`, { method: "POST", body: form });
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error || "Upload failed");
+        setDocs((d) => [...d.filter((x) => x.name !== data.source), { name: data.source, chunks: data.chunks }]);
+      } catch (err) {
+        setError(`${file.name}: ${err.message || "upload failed"}`);
+      }
+    }
+    setUploading(false);
+  }
+
+  async function send(text = input) {
+    const question = text.trim();
+    if (!question || loading) return;
+    setMessages((m) => [...m, { role: "user", text: question }]);
+    setInput("");
+    setLoading(true);
+    try {
+      const res = await fetch(`${API}/ask`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+      const data = await res.json();
+      const unknown = data.answer?.startsWith("I don't know");
+      setMessages((m) => [
+        ...m,
+        {
+          role: "bot",
+          text: data.answer || data.error || "No answer.",
+          sources: unknown ? [] : data.sources,
+          error: !data.answer,
+        },
+      ]);
+    } catch {
+      setMessages((m) => [...m, { role: "bot", text: "Could not reach the server.", error: true }]);
+    }
+    setLoading(false);
+  }
+
+  function onDrop(e) {
+    e.preventDefault();
+    setDragging(false);
+    uploadFiles(e.dataTransfer.files);
+  }
+
+  const hasDocs = docs.length > 0;
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="logo">D</div>
+          <div>
+            <h1>DocuMind</h1>
+            <span>Ask your documents</span>
+          </div>
+        </div>
+
+        <div
+          className={`dropzone ${dragging ? "drag" : ""} ${uploading ? "busy" : ""}`}
+          onClick={() => !uploading && fileRef.current?.click()}
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === "Enter" && fileRef.current?.click()}
+        >
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 16V4M6 10l6-6 6 6" /><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+          </svg>
+          <strong>{uploading ? "Processing…" : "Upload documents"}</strong>
+          <small>Drop .txt files or click to browse</small>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".txt"
+            multiple
+            hidden
+            onChange={(e) => { uploadFiles(e.target.files); e.target.value = ""; }}
+          />
+        </div>
+
+        {error && <div className="alert">{error}</div>}
+
+        <div className="doclist">
+          <h3>Documents <span>{docs.length}</span></h3>
+          {!hasDocs && <p className="muted">No documents yet.</p>}
+          <ul>
+            {docs.map((d) => (
+              <li key={d.name}>
+                <span className="fileicon" aria-hidden="true">TXT</span>
+                <div>
+                  <strong title={d.name}>{d.name}</strong>
+                  <small>{d.chunks} chunk{d.chunks === 1 ? "" : "s"}</small>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <p className="footnote">Answers come only from your documents. Files reset when the server restarts.</p>
+      </aside>
+
+      <main className="chat">
+        <header className="chat-head">
+          <h2>Chat</h2>
+          {messages.length > 0 && (
+            <button className="ghost" onClick={() => setMessages([])}>Clear chat</button>
+          )}
+        </header>
+
+        <div className="messages">
+          {messages.length === 0 && (
+            <div className="empty">
+              <div className="empty-icon">💬</div>
+              <h3>{hasDocs ? "Ask anything about your documents" : "Upload a document to get started"}</h3>
+              <p className="muted">
+                {hasDocs
+                  ? "DocuMind finds the most relevant passages and answers from them, citing the source file."
+                  : "Add one or more .txt files on the left, then ask questions here."}
+              </p>
+              {hasDocs && (
+                <div className="chips">
+                  {SUGGESTIONS.map((s) => (
+                    <button key={s} className="chip" onClick={() => send(s)}>{s}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {messages.map((m, i) => (
+            <div key={i} className={`row ${m.role}`}>
+              {m.role === "bot" && <div className="avatar">D</div>}
+              <div className={`bubble ${m.error ? "err" : ""}`}>
+                <p>{m.text}</p>
+                {m.sources?.length > 0 && (
+                  <div className="sources">
+                    {[...new Set(m.sources)].map((s) => (
+                      <span key={s} className="source">📄 {s}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+
+          {loading && (
+            <div className="row bot">
+              <div className="avatar">D</div>
+              <div className="bubble typing"><i /><i /><i /></div>
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
+
+        <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
+          <textarea
+            ref={boxRef}
+            rows={1}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+            }}
+            placeholder={hasDocs ? "Ask a question about your documents…" : "Upload a document first…"}
+          />
+          <button type="submit" className="send" disabled={!input.trim() || loading} aria-label="Send">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M5 12h14M13 6l6 6-6 6" />
+            </svg>
+          </button>
+        </form>
+      </main>
+    </div>
+  );
+}

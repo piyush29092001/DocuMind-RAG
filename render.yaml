@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: documind-rag
+    runtime: node
+    plan: free
+    buildCommand: npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
