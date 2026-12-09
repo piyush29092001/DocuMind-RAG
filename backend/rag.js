@@ -3,7 +3,8 @@ import "dotenv/config";
 import { GoogleGenAI } from "@google/genai";
 
 // Gemini client, authenticated with the key from .env
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+// v1beta is where Google's "-latest" model aliases live
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, apiVersion: "v1beta" });
 
 // Split text into overlapping pieces (chunks)
 export function chunkText(text, size = 800, overlap = 100) {
@@ -77,17 +78,51 @@ const MODELS = [
   "gemini-flash-lite-latest",
 ].filter(Boolean);
 
-async function generate(prompt) {
-  let lastErr;
-  for (const model of MODELS) {
-    try {
-      return await ai.models.generateContent({ model, contents: prompt });
-    } catch (err) {
-      console.error(`Model ${model} failed:`, err.message);
-      lastErr = err;
-    }
+let workingModel = null; // remembered once a model succeeds
+
+// Ask Gemini which models this key can use; prefer Flash ones that generate text
+async function discoverModels() {
+  const found = [];
+  const pager = await ai.models.list();
+  for await (const m of pager) {
+    const name = (m.name || "").replace(/^models\//, "");
+    const canGenerate = (m.supportedActions || []).includes("generateContent");
+    if (canGenerate && /flash/.test(name) && !/(image|tts|audio|live|embedding)/.test(name)) found.push(name);
   }
-  throw lastErr;
+  // Stable models first, previews/experiments last
+  return found.sort((a, b) => /preview|exp/.test(a) - /preview|exp/.test(b));
+}
+
+async function generate(prompt) {
+  const errors = [];
+  const tryModels = async (models) => {
+    for (const model of models) {
+      try {
+        const res = await ai.models.generateContent({ model, contents: prompt });
+        workingModel = model;
+        return res;
+      } catch (err) {
+        console.error(`Model ${model} failed:`, err.message);
+        errors.push(`${model}: ${String(err.message).slice(0, 160)}`);
+      }
+    }
+    return null;
+  };
+
+  const preferred = [workingModel, ...MODELS].filter((m, i, a) => m && a.indexOf(m) === i);
+  let res = await tryModels(preferred);
+  if (res) return res;
+
+  // None of the known names worked: look up what this key actually has
+  try {
+    const discovered = (await discoverModels()).filter((m) => !preferred.includes(m));
+    console.log("Discovered models:", discovered.join(", "));
+    res = await tryModels(discovered.slice(0, 5));
+    if (res) return res;
+  } catch (err) {
+    errors.push(`list models: ${String(err.message).slice(0, 160)}`);
+  }
+  throw new Error(errors.join(" | "));
 }
 
 // Full RAG: retrieve chunks, then ask Gemini to answer from them
